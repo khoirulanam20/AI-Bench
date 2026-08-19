@@ -15,6 +15,8 @@ class BenchmarkResult extends Model
     protected $fillable = [
         'run_id',
         'model_name',
+        'provider',
+        'provider_host',
         'raw_output',
         'latency_ms',
         'prompt_tokens',

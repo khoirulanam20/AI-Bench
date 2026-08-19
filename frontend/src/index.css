@@ -64,3 +64,54 @@
     margin: 0;
   }
 }
+
+.benchmark-output {
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--color-ink);
+}
+
+.benchmark-output h1,
+.benchmark-output h2,
+.benchmark-output h3 {
+  font-weight: 600;
+  margin-top: 1em;
+  margin-bottom: 0.4em;
+}
+
+.benchmark-output p {
+  margin: 0.5em 0;
+}
+
+.benchmark-output ul,
+.benchmark-output ol {
+  padding-left: 1.25em;
+  margin: 0.5em 0;
+}
+
+.benchmark-output blockquote {
+  border-left: 3px solid var(--color-border);
+  padding-left: 1em;
+  color: var(--color-ink-muted);
+  margin: 0.75em 0;
+}
+
+.benchmark-output code {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  background: var(--color-surface-2);
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+}
+
+.benchmark-output pre {
+  background: var(--color-surface-2);
+  padding: 0.75em 1em;
+  border-radius: 8px;
+  overflow-x: auto;
+}
+
+.benchmark-output pre code {
+  background: none;
+  padding: 0;
+}

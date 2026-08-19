@@ -16,6 +16,12 @@ class ApiKey extends Model
         'user_id',
         'provider',
         'encrypted_key',
+        'base_url',
+        'models',
+    ];
+
+    protected $casts = [
+        'models' => 'array',
     ];
 
     /**

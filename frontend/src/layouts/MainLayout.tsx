@@ -93,8 +93,8 @@ export default function MainLayout() {
           </Button>
         </div>
       </aside>
-      <main className="flex-1 ml-60 bg-canvas">
-        <div className="p-8">
+      <main className="flex-1 ml-60 bg-canvas min-w-0 overflow-x-hidden">
+        <div className="p-8 min-w-0">
           <Outlet />
         </div>
       </main>

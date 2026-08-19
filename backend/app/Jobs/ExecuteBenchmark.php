@@ -40,12 +40,10 @@ class ExecuteBenchmark implements ShouldQueue
         $filledPrompt = $this->fillTemplate($this->promptContent, $this->variables);
 
         foreach ($this->models as $model) {
-            $provider = $this->getProviderFromModel($model);
-
             for ($i = 0; $i < $this->iterations; $i++) {
                 try {
                     $apiKey = ApiKey::where('user_id', $run->user_id)
-                        ->where('provider', $provider)
+                        ->whereJsonContains('models', $model)
                         ->first();
 
                     if (!$apiKey) {
@@ -53,19 +51,29 @@ class ExecuteBenchmark implements ShouldQueue
                             'run_id' => $run->id,
                             'model_name' => $model,
                             'status' => 'failed',
-                            'error_message' => "No API key found for provider: {$provider}",
+                            'error_message' => "No API key configured for model: {$model}",
                         ]);
                         continue;
                     }
 
+                    $host = $this->providerHost($apiKey->base_url);
+
                     $decryptedKey = $encryption->decrypt($apiKey->encrypted_key);
-                    $result = $providerService->sendPrompt($provider, $decryptedKey, $filledPrompt, $model);
+                    $result = $providerService->sendPrompt(
+                        $apiKey->provider,
+                        $decryptedKey,
+                        $filledPrompt,
+                        $model,
+                        $apiKey->base_url
+                    );
 
                     $totalCost += $result['cost'];
 
                     BenchmarkResult::create([
                         'run_id' => $run->id,
                         'model_name' => $model,
+                        'provider' => $apiKey->provider,
+                        'provider_host' => $host,
                         'raw_output' => $result['output'],
                         'latency_ms' => $result['latency_ms'],
                         'prompt_tokens' => $result['prompt_tokens'],
@@ -79,6 +87,8 @@ class ExecuteBenchmark implements ShouldQueue
                     BenchmarkResult::create([
                         'run_id' => $run->id,
                         'model_name' => $model,
+                        'provider' => isset($apiKey) ? $apiKey->provider : null,
+                        'provider_host' => isset($apiKey) ? $this->providerHost($apiKey->base_url) : null,
                         'status' => 'failed',
                         'error_message' => $e->getMessage(),
                     ]);
@@ -100,11 +110,12 @@ class ExecuteBenchmark implements ShouldQueue
         return $template;
     }
 
-    private function getProviderFromModel(string $model): string
+    private function providerHost(?string $baseUrl): ?string
     {
-        if (str_starts_with($model, 'gpt') || str_starts_with($model, 'o1') || str_starts_with($model, 'o3')) return 'openai';
-        if (str_starts_with($model, 'claude')) return 'anthropic';
-        if (str_starts_with($model, 'command')) return 'cohere';
-        return 'openai';
+        if (!$baseUrl) {
+            return null;
+        }
+
+        return parse_url($baseUrl, PHP_URL_HOST) ?: null;
     }
 }

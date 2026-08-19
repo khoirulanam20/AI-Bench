@@ -1,5 +1,6 @@
-import { useEffect, useState, useCallback } from 'react';
-import { useSearchParams, useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -9,44 +10,73 @@ import { Badge } from '@/components/ui/badge';
 import { Select } from '@/components/ui/select';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { useToast } from '@/components/ui/toast';
-import { PlayCircle, Trash2, RefreshCw, Eye } from 'lucide-react';
-import type { Prompt, BenchmarkRun, BenchmarkResult } from '@/types';
+import BenchmarkRunDetail from '@/components/BenchmarkRunDetail';
+import { PlayCircle, Trash2, RefreshCw, Radio } from 'lucide-react';
+import type { Prompt, BenchmarkRun, AiModelOption, PaginatedResponse } from '@/types';
 
-const AVAILABLE_MODELS = [
-  { value: 'gpt-4o', label: 'GPT-4o (OpenAI)' },
-  { value: 'gpt-4o-mini', label: 'GPT-4o Mini (OpenAI)' },
-  { value: 'claude-sonnet-4-20250514', label: 'Claude Sonnet 4 (Anthropic)' },
-  { value: 'claude-3-haiku-20240307', label: 'Claude 3 Haiku (Anthropic)' },
-];
+const isActiveStatus = (s: string) => s === 'pending' || s === 'processing';
+
+const statusVariant = (s: string) =>
+  s === 'completed' ? 'success' : s === 'failed' ? 'error' : s === 'processing' ? 'warning' : 'default';
 
 export default function BenchmarksPage() {
   const [searchParams] = useSearchParams();
-  const navigate = useNavigate();
   const { addToast } = useToast();
+  const queryClient = useQueryClient();
 
   const [tab, setTab] = useState('run');
-  const [prompts, setPrompts] = useState<Prompt[]>([]);
-  const [runs, setRuns] = useState<BenchmarkRun[]>([]);
-  const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
-  const [selectedRun, setSelectedRun] = useState<BenchmarkRun | null>(null);
+  const [selectedRunId, setSelectedRunId] = useState<number | null>(null);
 
   const [form, setForm] = useState({
     prompt_id: searchParams.get('prompt') || '',
     variables: '{}' as string,
-    models: ['gpt-4o-mini', 'claude-3-haiku-20240307'] as string[],
+    models: [] as string[],
     iterations: 1,
   });
 
-  const fetchPrompts = useCallback(() => {
-    api.get('/prompts?per_page=100').then((res) => setPrompts(res.data.data));
-  }, []);
+  const { data: prompts = [] } = useQuery({
+    queryKey: ['prompts'],
+    queryFn: async () => {
+      const res = await api.get<PaginatedResponse<Prompt>>('/prompts?per_page=100');
+      return res.data.data;
+    },
+  });
 
-  const fetchRuns = useCallback(() => {
-    api.get('/benchmarks').then((res) => setRuns(res.data.data)).finally(() => setLoading(false));
-  }, []);
+  const { data: availableModels = [] } = useQuery({
+    queryKey: ['api-key-models'],
+    queryFn: async () => {
+      const res = await api.get<AiModelOption[]>('/api-keys/models');
+      return res.data;
+    },
+  });
 
-  useEffect(() => { fetchPrompts(); fetchRuns(); }, [fetchPrompts, fetchRuns]);
+  const { data: runs = [], isLoading: loading } = useQuery({
+    queryKey: ['benchmarks'],
+    queryFn: async () => {
+      const res = await api.get<PaginatedResponse<BenchmarkRun>>('/benchmarks');
+      return res.data.data;
+    },
+    refetchInterval: (query) => {
+      const list = query.state.data ?? [];
+      return list.some((r) => isActiveStatus(r.status)) ? 3000 : false;
+    },
+  });
+
+  const selectedMeta = runs.find((r) => r.id === selectedRunId);
+  const shouldPollDetail = selectedMeta ? isActiveStatus(selectedMeta.status) : false;
+
+  const { data: selectedRun } = useQuery({
+    queryKey: ['benchmark-run', selectedRunId],
+    queryFn: async () => {
+      const res = await api.get<BenchmarkRun>(`/benchmarks/${selectedRunId}`);
+      return res.data;
+    },
+    enabled: selectedRunId != null,
+    refetchInterval: shouldPollDetail ? 3000 : false,
+  });
+
+  const live = runs.some((r) => isActiveStatus(r.status)) || shouldPollDetail;
 
   useEffect(() => {
     const promptId = searchParams.get('prompt');
@@ -72,8 +102,9 @@ export default function BenchmarksPage() {
         iterations: form.iterations,
       });
       addToast('Benchmark started! It will run in the background.', 'success');
+      setSelectedRunId(res.data.id);
       setTab('history');
-      fetchRuns();
+      queryClient.invalidateQueries({ queryKey: ['benchmarks'] });
     } catch (err: any) {
       addToast(err.response?.data?.message || 'Failed to start benchmark', 'error');
     } finally {
@@ -90,19 +121,18 @@ export default function BenchmarksPage() {
     }));
   };
 
-  const viewRun = async (runId: number) => {
-    const res = await api.get(`/benchmarks/${runId}`);
-    setSelectedRun(res.data);
-  };
-
   const handleDeleteRun = async (id: number) => {
     if (!confirm('Delete this benchmark run?')) return;
     await api.delete(`/benchmarks/${id}`);
     addToast('Benchmark deleted', 'success');
-    fetchRuns();
+    if (selectedRunId === id) setSelectedRunId(null);
+    queryClient.invalidateQueries({ queryKey: ['benchmarks'] });
+    queryClient.removeQueries({ queryKey: ['benchmark-run', id] });
   };
 
-  const statusVariant = (s: string) => s === 'completed' ? 'success' : s === 'failed' ? 'error' : s === 'processing' ? 'warning' : 'default';
+  if (loading && tab === 'history' && runs.length === 0) {
+    return <div className="text-ink-muted">Loading...</div>;
+  }
 
   return (
     <div>
@@ -151,14 +181,20 @@ export default function BenchmarksPage() {
             <Card>
               <CardHeader><CardTitle>Select Models</CardTitle></CardHeader>
               <CardContent>
-                <div className="space-y-2">
-                  {AVAILABLE_MODELS.map((model) => (
-                    <label key={model.value} className={`flex items-center gap-3 p-3 rounded-md border cursor-pointer transition-colors ${form.models.includes(model.value) ? 'border-accent bg-accent/5' : 'border-border hover:bg-surface-1'}`}>
-                      <input type="checkbox" checked={form.models.includes(model.value)} onChange={() => toggleModel(model.value)} className="accent-accent" />
-                      <span className="text-sm font-medium">{model.label}</span>
-                    </label>
-                  ))}
-                </div>
+                {availableModels.length === 0 ? (
+                  <p className="text-sm text-ink-muted">
+                    Belum ada model. Tambahkan API key beserta model di halaman API Keys.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {availableModels.map((model, i) => (
+                      <label key={`${model.name}-${model.provider}-${i}`} className={`flex items-center gap-3 p-3 rounded-md border cursor-pointer transition-colors ${form.models.includes(model.name) ? 'border-accent bg-accent/5' : 'border-border hover:bg-surface-1'}`}>
+                        <input type="checkbox" checked={form.models.includes(model.name)} onChange={() => toggleModel(model.name)} className="accent-accent" />
+                        <span className="text-sm font-medium">{model.label}</span>
+                      </label>
+                    ))}
+                  </div>
+                )}
               </CardContent>
             </Card>
           </div>
@@ -166,80 +202,74 @@ export default function BenchmarksPage() {
 
         <TabsContent value="history">
           <div className="flex items-center justify-between mb-4">
-            <p className="text-sm text-ink-muted">{runs.length} benchmark runs</p>
-            <Button variant="outline" size="sm" onClick={fetchRuns}><RefreshCw className="h-4 w-4" /> Refresh</Button>
+            <div className="flex items-center gap-2">
+              <p className="text-sm text-ink-muted">{runs.length} benchmark runs</p>
+              {live && (
+                <Badge variant="success" className="gap-1">
+                  <Radio className="h-3 w-3 animate-pulse" /> Live
+                </Badge>
+              )}
+            </div>
+            <Button variant="outline" size="sm" onClick={() => queryClient.invalidateQueries({ queryKey: ['benchmarks'] })}>
+              <RefreshCw className="h-4 w-4" /> Refresh
+            </Button>
           </div>
 
           {runs.length === 0 ? (
             <Card><CardContent className="py-16 text-center text-ink-muted">No benchmark runs yet</CardContent></Card>
           ) : (
-            <div className="space-y-3">
-              {runs.map((run) => (
-                <Card key={run.id}>
-                  <CardContent className="p-4 flex items-center justify-between">
-                    <div>
-                      <p className="font-medium text-sm">{(run as any).prompt?.title ?? `Benchmark #${run.id}`}</p>
-                      <p className="text-xs text-ink-subdued">{new Date(run.created_at).toLocaleString()} &middot; {(run as any).results_count ?? 0} results &middot; ${(Number(run.total_cost)).toFixed(4)}</p>
+            <div className="grid grid-cols-1 lg:grid-cols-[280px_minmax(0,1fr)] gap-4 min-w-0">
+              <div className="space-y-2 max-h-[70vh] overflow-y-auto min-w-0">
+                {runs.map((run) => (
+                  <button
+                    key={run.id}
+                    type="button"
+                    onClick={() => setSelectedRunId(run.id)}
+                    className={`w-full text-left rounded-md border p-3 transition-colors ${selectedRunId === run.id ? 'border-accent bg-accent/5' : 'border-border hover:bg-surface-1'}`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="font-medium text-sm truncate">{run.prompt?.title ?? `Benchmark #${run.id}`}</p>
+                      <Badge variant={statusVariant(run.status) as any} className={isActiveStatus(run.status) ? 'animate-pulse' : ''}>
+                        {run.status}
+                      </Badge>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <Badge variant={statusVariant(run.status) as any}>{run.status}</Badge>
-                      <Button variant="ghost" size="sm" onClick={() => viewRun(run.id)}><Eye className="h-4 w-4" /></Button>
-                      <Button variant="ghost" size="sm" className="text-error" onClick={() => handleDeleteRun(run.id)}><Trash2 className="h-4 w-4" /></Button>
-                    </div>
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
-          )}
+                    <p className="text-xs text-ink-subdued mt-1">
+                      {new Date(run.created_at).toLocaleString()} · {run.results_count ?? 0} results · ${Number(run.total_cost).toFixed(4)}
+                    </p>
+                  </button>
+                ))}
+              </div>
 
-          {selectedRun && (
-            <Card className="mt-6">
-              <CardHeader>
-                <div className="flex items-center justify-between">
-                  <CardTitle>Benchmark #{selectedRun.id} Results</CardTitle>
-                  <Button variant="ghost" size="sm" onClick={() => setSelectedRun(null)}>Close</Button>
-                </div>
-              </CardHeader>
-              <CardContent>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="border-b border-border">
-                        <th className="text-left py-2 px-3 text-xs font-semibold text-ink-muted uppercase">Model</th>
-                        <th className="text-left py-2 px-3 text-xs font-semibold text-ink-muted uppercase">Status</th>
-                        <th className="text-right py-2 px-3 text-xs font-semibold text-ink-muted uppercase">Latency</th>
-                        <th className="text-right py-2 px-3 text-xs font-semibold text-ink-muted uppercase">Tokens</th>
-                        <th className="text-right py-2 px-3 text-xs font-semibold text-ink-muted uppercase">Cost</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(selectedRun.results ?? []).map((r: BenchmarkResult) => (
-                        <tr key={r.id} className="border-b border-border-subtle">
-                          <td className="py-2.5 px-3 font-mono text-xs">{r.model_name}</td>
-                          <td className="py-2.5 px-3"><Badge variant={r.status === 'success' ? 'success' : 'error'}>{r.status}</Badge></td>
-                          <td className="py-2.5 px-3 text-right">{r.latency_ms ? `${r.latency_ms}ms` : '-'}</td>
-                          <td className="py-2.5 px-3 text-right text-xs">{r.prompt_tokens ?? 0} / {r.completion_tokens ?? 0}</td>
-                          <td className="py-2.5 px-3 text-right">${(Number(r.cost ?? 0)).toFixed(6)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                {selectedRun.results?.some((r: BenchmarkResult) => r.raw_output) && (
-                  <div className="mt-4 space-y-3">
-                    <h3 className="text-sm font-semibold">Output Comparison</h3>
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                      {selectedRun.results?.filter((r: BenchmarkResult) => r.raw_output).map((r: BenchmarkResult) => (
-                        <div key={r.id} className="border border-border rounded-md p-3">
-                          <p className="text-xs font-mono font-semibold text-accent mb-2">{r.model_name}</p>
-                          <p className="text-xs text-ink-muted whitespace-pre-wrap">{r.raw_output}</p>
+              <Card className="min-h-[320px] min-w-0 overflow-hidden">
+                {!selectedRunId ? (
+                  <CardContent className="py-16 text-center text-ink-muted">Pilih run di kiri untuk melihat hasil</CardContent>
+                ) : !selectedRun ? (
+                  <CardContent className="py-16 text-center text-ink-muted">Loading results...</CardContent>
+                ) : (
+                  <>
+                    <CardHeader>
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <CardTitle>{selectedRun.prompt?.title ?? `Benchmark #${selectedRun.id}`}</CardTitle>
+                          <p className="text-xs text-ink-subdued mt-1">
+                            {new Date(selectedRun.created_at).toLocaleString()} · ${Number(selectedRun.total_cost).toFixed(4)}
+                          </p>
                         </div>
-                      ))}
-                    </div>
-                  </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <Badge variant={statusVariant(selectedRun.status) as any}>{selectedRun.status}</Badge>
+                          <Button variant="ghost" size="sm" className="text-error" onClick={() => handleDeleteRun(selectedRun.id)}>
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        </div>
+                      </div>
+                    </CardHeader>
+                    <CardContent>
+                      <BenchmarkRunDetail results={selectedRun.results ?? []} />
+                    </CardContent>
+                  </>
                 )}
-              </CardContent>
-            </Card>
+              </Card>
+            </div>
           )}
         </TabsContent>
       </Tabs>

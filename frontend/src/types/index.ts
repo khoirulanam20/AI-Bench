@@ -9,8 +9,16 @@ export interface User {
 export interface ApiKey {
   id: number;
   provider: string;
+  base_url: string | null;
+  models: string[];
   has_key: boolean;
   created_at: string;
+}
+
+export interface AiModelOption {
+  name: string;
+  provider: string;
+  label: string;
 }
 
 export interface Prompt {
@@ -28,6 +36,7 @@ export interface BenchmarkRun {
   user_id: number;
   prompt_id: number | null;
   prompt?: Prompt;
+  results_count?: number;
   status: 'pending' | 'processing' | 'completed' | 'failed';
   total_cost: number;
   results?: BenchmarkResult[];
@@ -39,6 +48,8 @@ export interface BenchmarkResult {
   id: number;
   run_id: number;
   model_name: string;
+  provider: string | null;
+  provider_host: string | null;
   raw_output: string | null;
   latency_ms: number | null;
   prompt_tokens: number | null;

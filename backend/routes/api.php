@@ -19,6 +19,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('/auth/profile', [AuthController::class, 'updateProfile']);
 
     // API Keys
+    Route::get('/api-keys/models', [ApiKeyController::class, 'models']);
+    Route::get('/api-keys/pricing', [ApiKeyController::class, 'pricingStatus']);
+    Route::post('/api-keys/sync-pricing', [ApiKeyController::class, 'syncPricing']);
     Route::get('/api-keys', [ApiKeyController::class, 'index']);
     Route::post('/api-keys', [ApiKeyController::class, 'store']);
     Route::delete('/api-keys/{apiKey}', [ApiKeyController::class, 'destroy']);
